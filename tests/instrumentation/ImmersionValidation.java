@@ -255,6 +255,7 @@ public final class ImmersionValidation extends Instrumentation {
     waitCaption("整片字幕已生成");
     check(Arrays.equals(applied, bytes(cache)), "whole-video preview preserves original captions");
     captionConsent(true);
+    waitCaption("已应用整片字幕");
     check(new String(bytes(cache), "UTF-8").contains("Whole video")
         && ((List<?>) main(() -> field("source"))).size() == 1,
         "whole-video approval replaces the source track");
@@ -310,6 +311,7 @@ public final class ImmersionValidation extends Instrumentation {
     waitCaption("翻译完成");
     check(Arrays.equals(originalTranslation, bytes(translation)), "translation preview does not write files");
     translationConsent(true);
+    waitCaption("自动翻译已应用");
     String applied = new String(bytes(translation), "UTF-8");
     check(applied.indexOf("第一句") >= 0 && applied.indexOf("第一句") < applied.indexOf("第二句")
         && Arrays.equals(originalSource, bytes(source)), "translated cues are applied in source order");

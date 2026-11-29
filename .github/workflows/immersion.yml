@@ -142,9 +142,11 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           jar="$sdk/platforms/android-35/android.jar"
           mkdir -p vendor/onnxruntime build/integrated-classes
-          curl --fail --silent --show-error --location --retry 3 \
-            https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.22.0/onnxruntime-1.22.0.jar \
-            -o vendor/onnxruntime/classes.jar
+          artifact=com/microsoft/onnxruntime/onnxruntime/1.22.0/onnxruntime-1.22.0.jar
+          download=vendor/onnxruntime/classes.jar
+          curl -fsSL --retry 2 "https://repo.maven.apache.org/maven2/$artifact" -o "$download" ||
+            curl -fsSL --retry 2 "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o "$download"
+          sha256sum -c <<< "41bb3b51b6a2e489cd39f538d5a1c74e4333845ab1ccad63e752b6f19ebeee45  $download"
           javac -encoding UTF-8 -source 8 -target 8 \
             -cp "$jar:vendor/onnxruntime/classes.jar" \
             -d build/integrated-classes \
