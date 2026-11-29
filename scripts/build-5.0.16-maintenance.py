@@ -6,6 +6,8 @@ VERSION_NAME = '5.0.16'
 VERSION_CODE = 75
 BUILD_DIR = 'maintenance516'
 ROOTS = ('JourneyActivity', 'JourneyPhoneEngine', 'JourneyState', 'JourneyCore')
+ADDITIONAL_ROOTS = ()
+NEW_ROOTS = ()
 EXTRA_ASSETS = ()
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -22,7 +24,7 @@ def run(*args, capture=False):
 
 def selected(path):
     return any(path == 'org/openenglish/reader/' + r + '.smali' or
-               path.startswith('org/openenglish/reader/' + r + '$') for r in ROOTS)
+               path.startswith('org/openenglish/reader/' + r + '$') for r in ROOTS + ADDITIONAL_ROOTS + NEW_ROOTS)
 
 
 def main():
@@ -62,7 +64,8 @@ def main():
         (work / 'base.dex').write_bytes(z.read('classes.dex'))
     run(*javac, '-cp', a.dex_classpath, '-d', work / 'classes', ROOT / 'scripts/DexMaintenanceMerge.java')
     run('java', '-cp', str(work / 'classes') + ':' + a.dex_classpath, 'DexMaintenanceMerge',
-        work / 'base.dex', work / 'dex/classes.dex', work / 'merged.dex')
+        work / 'base.dex', work / 'dex/classes.dex', work / 'merged.dex',
+        *ADDITIONAL_ROOTS, *('+' + name for name in NEW_ROOTS))
     old_resources = run(tools / 'aapt2', 'dump', 'resources', base, capture=True)
     pattern = r'resource (0x[0-9a-f]+) (?:org.openenglish.reader:)?drawable/icon'
     icon = re.search(pattern, old_resources).group(1)
@@ -109,7 +112,8 @@ def main():
     badging = run(tools / 'aapt2', 'dump', 'badging', output, capture=True)
     assert f"name='org.openenglish.reader' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'" in badging
     report = dict(base_sha256=BASE_SHA, versionName=VERSION_NAME, versionCode=VERSION_CODE,
-                  preserved_classes=len(preserved), replaced_class_families=list(ROOTS),
+                  preserved_classes=len(preserved), replaced_class_families=list(ROOTS + ADDITIONAL_ROOTS),
+                  added_class_families=list(NEW_ROOTS),
                   retained_zip_entries=len(retained), bundled_models_and_media_unchanged=True,
                   physical_device_tested=False)
     report['reviewed_extra_assets'] = {name: dict(bytes=(ROOT/'app/src/main/assets'/name).stat().st_size, sha256=hashlib.sha256((ROOT/'app/src/main/assets'/name).read_bytes()).hexdigest()) for name in EXTRA_ASSETS}

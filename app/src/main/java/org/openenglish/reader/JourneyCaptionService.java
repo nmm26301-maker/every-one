@@ -15,6 +15,11 @@ public final class JourneyCaptionService {
 
   public JourneyCaptionDraft transcribe(String base,String model,String key,String language,
       File audio,int startMs,int durationMs,CloudClient.Job job) throws Exception {
+    return transcribe(base, model, key, language, audio, startMs, durationMs, job, false);
+  }
+
+  JourneyCaptionDraft transcribe(String base, String model, String key, String language,
+      File audio, int startMs, int durationMs, CloudClient.Job job, boolean allowSilence) throws Exception {
     if (model.trim().isEmpty() || model.length()>200 || model.contains("\r") || model.contains("\n"))
       throw new IOException("请填写有效的转写模型名称");
     if (audio == null || !audio.isFile() || audio.length()<44 || audio.length()>24000000)
@@ -54,7 +59,7 @@ public final class JourneyCaptionService {
         JSONObject item=raw.getJSONObject(i);
         segments.add(new JourneyCaptionDraft.Segment(item.getDouble("start"),item.getDouble("end"),item.getString("text")));
       }
-      job.check(); return new JourneyCaptionDraft(segments,startMs,durationMs);
+      job.check(); return new JourneyCaptionDraft(segments,startMs,durationMs,allowSilence);
     } finally { connection.disconnect(); }
   }
 

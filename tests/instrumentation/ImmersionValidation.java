@@ -244,10 +244,99 @@ public final class ImmersionValidation extends Instrumentation {
     check(Arrays.equals(applied,bytes(exported)),"exported SRT matches applied caption snapshot byte for byte");back();
     main(()->call("exportSubtitles"));waitForIdleSync();SystemClock.sleep(500);deliver(69,Activity.RESULT_CANCELED,null);
     check(Arrays.equals(applied,bytes(exported)),"canceling SRT export leaves previous file unchanged");back();
+    response.set("{\"segments\":[]}");
+    main(() -> call("confirmBatchCaption"));
+    captionConsent(true);
+    waitCaption("整片字幕未完成");
+    check(Arrays.equals(applied, bytes(cache)), "all-silent batch preserves original captions");
+    response.set("{\"segments\":[{\"start\":0.1,\"end\":0.5,\"text\":\"Whole video\"}]}");
+    main(() -> call("confirmBatchCaption"));
+    captionConsent(true);
+    waitCaption("整片字幕已生成");
+    check(Arrays.equals(applied, bytes(cache)), "whole-video preview preserves original captions");
+    captionConsent(true);
+    check(new String(bytes(cache), "UTF-8").contains("Whole video")
+        && ((List<?>) main(() -> field("source"))).size() == 1,
+        "whole-video approval replaces the source track");
     main(()->{Field f=activity.getClass().getDeclaredField("language");f.setAccessible(true);f.set(activity,oldLanguage);return null;});
     File[] leftovers=getTargetContext().getCacheDir().listFiles((dir,name)->name.startsWith("everyone-caption-") && name.endsWith(".wav"));
     check(leftovers!=null && leftovers.length==0,"success, error and canceled generation remove temporary audio clips");
   }
+  private void translationConsent(boolean yes) throws Exception {
+    main(() -> {
+      android.app.AlertDialog dialog = (android.app.AlertDialog) field("translationDialog");
+      dialog.getButton(yes ? android.content.DialogInterface.BUTTON_POSITIVE
+          : android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+      return null;
+    });
+  }
+  private void translationChecks() throws Exception {
+    ClassLoader loader = getTargetContext().getClassLoader();
+    Class<?> factory = loader.loadClass("org.openenglish.reader.CloudClient$ConnectionFactory");
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    AtomicReference<String> answer = new AtomicReference<>();
+    AtomicReference<java.util.concurrent.CountDownLatch> gate = new AtomicReference<>();
+    Object proxy = Proxy.newProxyInstance(loader, new Class<?>[]{factory}, (p, m, args) -> {
+      calls.incrementAndGet();
+      return new ReplyConnection((java.net.URL) args[0], 200, answer.get(), gate.get());
+    });
+    Object client = loader.loadClass("org.openenglish.reader.CloudClient")
+        .getConstructor(factory).newInstance(proxy);
+    main(() -> {
+      Field f = activity.getClass().getDeclaredField("lineClient");
+      f.setAccessible(true);
+      f.set(activity, client);
+      return null;
+    });
+    File source = new File(getTargetContext().getFilesDir(), "immersion-source.txt");
+    File translation = new File(getTargetContext().getFilesDir(), "immersion-translation.txt");
+    byte[] originalSource = bytes(source), originalTranslation = bytes(translation);
+    answer.set(new org.json.JSONObject().put("choices", new org.json.JSONArray().put(
+        new org.json.JSONObject().put("message", new org.json.JSONObject().put("content",
+            "[{\"index\":1,\"text\":\"第一句\",},{\"index\":2,\"text\":\"第二句\"}]")))).toString());
+    selectTranslationTarget();
+    check(calls.get() == 0, "choosing a target does not send subtitle text");
+    translationConsent(false);
+    check(calls.get() == 0, "canceling translation consent does not call cloud service");
+    selectTranslationTarget();
+    translationConsent(true);
+    waitCaption("自动翻译未完成");
+    check(Arrays.equals(originalTranslation, bytes(translation)), "malformed translation preserves existing translation");
+    answer.set(new org.json.JSONObject().put("choices", new org.json.JSONArray().put(
+        new org.json.JSONObject().put("message", new org.json.JSONObject().put("content",
+            "[{\"index\":2,\"text\":\"第二句\"},{\"index\":1,\"text\":\"第一句\"}]")))).toString());
+    selectTranslationTarget();
+    translationConsent(true);
+    waitCaption("翻译完成");
+    check(Arrays.equals(originalTranslation, bytes(translation)), "translation preview does not write files");
+    translationConsent(true);
+    String applied = new String(bytes(translation), "UTF-8");
+    check(applied.indexOf("第一句") >= 0 && applied.indexOf("第一句") < applied.indexOf("第二句")
+        && Arrays.equals(originalSource, bytes(source)), "translated cues are applied in source order");
+    java.util.concurrent.CountDownLatch delayed = new java.util.concurrent.CountDownLatch(1);
+    gate.set(delayed);
+    selectTranslationTarget();
+    translationConsent(true);
+    long until = SystemClock.elapsedRealtime() + 3000;
+    while (calls.get() < 3 && SystemClock.elapsedRealtime() < until) SystemClock.sleep(25);
+    check(calls.get() == 3, "translation request reached mock service");
+    main(() -> call("stopCaptionWork"));
+    delayed.countDown();
+    SystemClock.sleep(200);
+    check(main(() -> field("translationJob")) == null && main(() -> field("translationDialog")) == null
+        && applied.equals(new String(bytes(translation), "UTF-8")), "stopped translation cannot apply a late response");
+  }
+
+  private void selectTranslationTarget() throws Exception {
+    main(() -> call("confirmCaptionTranslation"));
+    main(() -> {
+      android.app.AlertDialog dialog = (android.app.AlertDialog) field("translationDialog");
+      android.widget.ListView list = dialog.getListView();
+      list.performItemClick(list.getChildAt(0), 0, list.getItemIdAtPosition(0));
+      return null;
+    });
+  }
+
   private void lineChecks() throws Exception {
     java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
     java.util.concurrent.atomic.AtomicInteger statusCode=new java.util.concurrent.atomic.AtomicInteger(200);
@@ -326,6 +415,7 @@ public final class ImmersionValidation extends Instrumentation {
       check((Integer)main(() -> ((List<?>)field("source")).size())==2,"source imported: " + main(() -> ((TextView)field("status")).getText().toString()));
       check((Integer)main(() -> ((List<?>)field("translated")).size())==2,"translation imported");
       lineChecks();
+      translationChecks();
       File invalid=new File(getTargetContext().getFilesDir(),"invalid.srt");
       try(FileOutputStream out=new FileOutputStream(invalid)){out.write("not subtitles".getBytes("UTF-8"));}
       deliver(62,Activity.RESULT_OK,invalid);

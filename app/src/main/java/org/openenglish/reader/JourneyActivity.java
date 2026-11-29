@@ -95,7 +95,7 @@ public final class JourneyActivity extends Activity {
   button(quick,"日语 · 影视口语速练",()->openFastPractice("ja"),false);
   button(quick,"英语 · 日常表达速练",()->openFastPractice("en"),false);
   LinearLayout c=card("今天的练习 · 约 20 分钟","先复习，再学新内容，最后脱稿交流。进度记录练习表现，不等于英语等级认证。");
-  button(c,due>0?"先复习 · "+due+" 句待练":"开始今日课程",()->{if(due>0)reviewList();else openNext();},true);
+  button(c,due>0?"先复习 · "+due+" 句待练":"开始今日课程",()->{if(due>0)reviewList();else openLoop();},true);
   button(c,"我的学习路线",this::route,false);
   LinearLayout goal=card("这一阶段要能做到",level.optString("canDo"));button(goal,"选择起点 / 自测任务",this::placement,false);
   button("场景交流 · AI 对话",()->{if(lesson==null)lesson=nextLesson();conversation();});
@@ -110,7 +110,18 @@ public final class JourneyActivity extends Activity {
  }
  private JSONObject nextLesson(){for(int i=state.level()*8;i<(state.level()+1)*8;i++){JSONObject u=lessons.optJSONObject(i);if(!state.complete(u.optString("id")))return u;}return lessons.optJSONObject(state.level()*8);}
  private void openNext(){lesson=nextLesson();unit();}
- private void openLoop(){for(int i=state.level()*8;i<(state.level()+1)*8;i++)for(int n=0;n<3;n++)if(state.loopStage(lessons.optJSONObject(i).optString("id"),n)<4){lesson=lessons.optJSONObject(i);phraseIndex=n;loopPractice();return;}lesson=nextLesson();unit();}
+ private void openLoop(){
+  int start=state.level()*8;
+  for(int i=start;i<start+8;i++){
+   JSONObject unit=lessons.optJSONObject(i);
+   for(int phrase=0;phrase<3;phrase++){
+    if(state.loopStage(unit.optString("id"),phrase)>=4)continue;
+    lesson=unit;phraseIndex=phrase;loopPractice();return;
+   }
+  }
+  if(!state.due(System.currentTimeMillis()).isEmpty())reviewList();
+  else route();
+ }
  private void route(){view("route","从第一句话到深入交流");line("可自由选择起点。每单元：听懂 → 跟读纠音 → 脱稿回忆 → 场景运用。48 单元是核心训练路线，需要持续扩展真实听说输入。");for(int l=0;l<6;l++){final int index=l;JSONObject lv=levels.optJSONObject(l);LinearLayout c=card(lv.optString("name"),lv.optString("goal"));button(c,"练习这一阶段",()->{state.level(index);openNext();},true);for(int j=0;j<8;j++){final JSONObject u=lessons.optJSONObject(l*8+j);button(c,(state.complete(u.optString("id"))?"✓ ":"")+String.format(Locale.US,"%02d",l*8+j+1)+"  "+u.optString("title"),()->{lesson=u;unit();},false);}}}
  private void placement(){view("placement","先选一个真实起点");line("不会英语请从零基础开始。如果已有基础，选择你能不看稿完成的任务的下一阶段。这是自选起点，不是测评证书；可以随时调整。");for(int i=0;i<6;i++){final int l=i;JSONObject v=levels.optJSONObject(i);LinearLayout c=card(v.optString("name"),v.optString("canDo"));button(c,"从这里开始",()->{state.level(l);openNext();},true);}}
  private String id(){return lesson.optString("id");}
@@ -136,7 +147,7 @@ public final class JourneyActivity extends Activity {
   if(step==4){
    card("这一句已完成",en+"\n"+zh);JSONObject c=state.card(id()+"_"+phraseIndex);
    card("按时再回忆",c==null?"可在间隔复习页查看计划。":"下次复习："+android.text.format.DateFormat.format("MM-dd HH:mm",c.optLong("due"))+"\n依据自评安排，不代表发音或理解通过自动测评。");
-   button(page,phraseIndex<2?"下一句 · 精听":"查看本单元进度",()->{if(phraseIndex<2){phraseIndex++;loopPractice();}else unit();},true);
+   button(page,"继续五步训练",this::openLoop,true);
    button("查看到期复习",this::reviewList);button("返回本单元",this::unit);return;
   }
   if(step==3){line("用英文表达下面的意思，可以换细节；尽量不用背原句。");line(zh);line(lesson.optString("task"));}
