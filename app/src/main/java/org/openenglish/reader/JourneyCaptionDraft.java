@@ -19,9 +19,13 @@ public final class JourneyCaptionDraft {
   public final List<JourneySubtitles.Cue> cues;
 
   public JourneyCaptionDraft(List<Segment> segments, int start, int duration) throws IOException {
+    this(segments, start, duration, false);
+  }
+
+  JourneyCaptionDraft(List<Segment> segments, int start, int duration, boolean allowSilence) throws IOException {
     if (start < 0 || duration < 100 || duration > 120000 || (long) start + duration > Integer.MAX_VALUE)
       throw new IOException("视频片段必须为 0.1–120 秒");
-    if (segments == null || segments.isEmpty() || segments.size() > 1000)
+    if (segments == null || (!allowSilence && segments.isEmpty()) || segments.size() > 1000)
       throw new IOException("服务没有返回有效分段时间轴");
     startMs = start; endMs = start + duration;
     List<JourneySubtitles.Cue> valid = new ArrayList<>();
