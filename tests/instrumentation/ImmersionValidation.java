@@ -416,6 +416,7 @@ public final class ImmersionValidation extends Instrumentation {
       check((Integer)main(() -> ((List<?>)field("translated")).size())==2,"translation imported");
       lineChecks();
       translationChecks();
+      deliver(63, Activity.RESULT_OK, fixture("translation.srt"));
       File invalid=new File(getTargetContext().getFilesDir(),"invalid.srt");
       try(FileOutputStream out=new FileOutputStream(invalid)){out.write("not subtitles".getBytes("UTF-8"));}
       deliver(62,Activity.RESULT_OK,invalid);
