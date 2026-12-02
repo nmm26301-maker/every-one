@@ -90,7 +90,10 @@ public final class JourneyActivity extends Activity {
   int due=state.due(System.currentTimeMillis()).size();
   LinearLayout quick=card("马上开口 · 不用找视频或配置 API",
       "英语内置 144 句示范：精听 → 跟读 → 盲听 → 复述 → 间隔复习。无需账号、模型或 API；粤语和日语示范使用系统语音。");
-  button(quick,"英语 · 五步听说训练",this::openLoop,true);
+  JourneyState.Page next=state.nextLoop();
+  String nextLabel=next.unit.isEmpty()?"英语 · 五步听说训练"
+      :"英语 · 继续训练 · "+find(next.unit).optString("title")+" 第 "+(next.phrase+1)+" 句";
+  button(quick,nextLabel,this::openLoop,true);
   button(quick,"粤语 · 立即跟读",()->openFastPractice("yue"),false);
   button(quick,"日语 · 影视口语速练",()->openFastPractice("ja"),false);
   button(quick,"英语 · 日常表达速练",()->openFastPractice("en"),false);
@@ -111,15 +114,10 @@ public final class JourneyActivity extends Activity {
  private JSONObject nextLesson(){for(int i=state.level()*8;i<(state.level()+1)*8;i++){JSONObject u=lessons.optJSONObject(i);if(!state.complete(u.optString("id")))return u;}return lessons.optJSONObject(state.level()*8);}
  private void openNext(){lesson=nextLesson();unit();}
  private void openLoop(){
-  int start=state.level()*8;
-  for(int i=start;i<start+8;i++){
-   JSONObject unit=lessons.optJSONObject(i);
-   for(int phrase=0;phrase<3;phrase++){
-    if(state.loopStage(unit.optString("id"),phrase)>=4)continue;
-    lesson=unit;phraseIndex=phrase;loopPractice();return;
-   }
-  }
-  if(!state.due(System.currentTimeMillis()).isEmpty())reviewList();
+  JourneyState.Page next=state.nextLoop();
+  if(!next.unit.isEmpty()){
+   lesson=find(next.unit);phraseIndex=next.phrase;loopPractice();
+  }else if(!state.due(System.currentTimeMillis()).isEmpty())reviewList();
   else route();
  }
  private void route(){view("route","从第一句话到深入交流");line("可自由选择起点。每单元：听懂 → 跟读纠音 → 脱稿回忆 → 场景运用。48 单元是核心训练路线，需要持续扩展真实听说输入。");for(int l=0;l<6;l++){final int index=l;JSONObject lv=levels.optJSONObject(l);LinearLayout c=card(lv.optString("name"),lv.optString("goal"));button(c,"练习这一阶段",()->{state.level(index);openNext();},true);for(int j=0;j<8;j++){final JSONObject u=lessons.optJSONObject(l*8+j);button(c,(state.complete(u.optString("id"))?"✓ ":"")+String.format(Locale.US,"%02d",l*8+j+1)+"  "+u.optString("title"),()->{lesson=u;unit();},false);}}}
@@ -140,7 +138,10 @@ public final class JourneyActivity extends Activity {
  }
  /** Native guided loop, inspired by Echo-Loop's documented stages; no upstream code or SDK. */
  private void loopPractice(){
-  final int step=state.loopStage(id(),phraseIndex);final String en=sentence(phraseIndex).optString("en"),zh=sentence(phraseIndex).optString("zh");
+  final int step=state.loopStage(id(),phraseIndex);
+  try{state.rememberLoop(id(),phraseIndex);}
+  catch(Exception e){failure(e);Toast.makeText(this,"训练位置暂未保存，请检查存储空间。",Toast.LENGTH_LONG).show();}
+  final String en=sentence(phraseIndex).optString("en"),zh=sentence(phraseIndex).optString("zh");
   view("loop",new String[]{"1 / 5 · 精听","2 / 5 · 跟读","3 / 5 · 盲听","4 / 5 · 复述","5 / 5 · 间隔复习"}[step]);
   line(lesson.optString("title")+" · 第 "+(phraseIndex+1)+" / 3 句");
   line("精听 → 跟读 → 盲听 → 复述 → 复习 · 已完成的步骤自动保存");
@@ -203,7 +204,7 @@ public final class JourneyActivity extends Activity {
   if(review){reviewList();Toast.makeText(this,"已安排 "+delay+" 后复习",Toast.LENGTH_LONG).show();}
   else notice("复习已安排",delay+" 后再试。"+(state.complete(id())?"本单元的听辨、开口和自评回忆已完成，接着做脱稿对话。":"继续完成本单元其余句子和听辨。"));
  }
- private void reviewList(){view("review","把学过的变成能用的");List<String> due=state.due(System.currentTimeMillis());line("按自评回忆安排：10 分钟 → 1 / 3 / 7 / 14 / 30 天。提前重复不会跳级；想不起来会回到短间隔。");if(due.isEmpty()){card("暂时没有到期句子","今天可以学一课，再用它完成三轮场景交流。");button("开始新课",this::openNext);}for(String key:due){String unitId=key.substring(0,3);int n=Integer.parseInt(key.substring(4));JSONObject u=find(unitId);LinearLayout c=card(u.optString("title"),u.optJSONArray("sentences").optJSONObject(n).optString("zh"));button(c,"先脱稿回忆",()->{lesson=u;phraseIndex=n;review=true;practice();},true);}}
+ private void reviewList(){view("review","间隔复习");List<String> due=state.due(System.currentTimeMillis());line("按自评回忆安排：10 分钟 → 1 / 3 / 7 / 14 / 30 天。提前重复不会跳级；想不起来会回到短间隔。");if(due.isEmpty()){card("暂时没有到期句子","今天可以学一课，再用它完成三轮场景交流。");button("继续五步训练",this::openLoop);}for(String key:due){String unitId=key.substring(0,3);int n=Integer.parseInt(key.substring(4));JSONObject u=find(unitId);LinearLayout c=card(u.optString("title"),u.optJSONArray("sentences").optJSONObject(n).optString("zh"));button(c,"先脱稿回忆",()->{lesson=u;phraseIndex=n;review=true;practice();},true);}}
  private JSONObject find(String id){for(int i=0;i<lessons.length();i++)if(lessons.optJSONObject(i).optString("id").equals(id))return lessons.optJSONObject(i);throw new IllegalArgumentException("未找到课程");}
  private void lab(){view("lab","纠音训练室");line("目标是让人听懂，并能自然表达。先解决影响理解的音，再练重音、弱读和意群。下面的口形提示是通用指导；你的问题以录音评测与真实交流反馈为准。");
   for(String[] drill:new String[][]{{"θ","think / sink","u06","0"},{"ð","then / den","u04","2"},{"r","right / light","u13","2"},{"v","very / berry","u17","0"},{"ɪ","ship / sheep","u16","0"},{"æ","bad / bed","u14","1"},{"ŋ","sing / sin","u16","0"},{"ʃ","she / see","u09","0"},{"p","cap / cab","u09","0"},{"ə","about / a cup of tea","u09","0"}}){LinearLayout c=card("/"+drill[0]+"/  ·  "+drill[1],JourneyCore.phoneTip(drill[0]));button(c,"听单词对比",()->speak(drill[1].replace("/",", "),.85f),false);for(String word:drill[1].split(" / "))button(c,"纠音练习："+word,()->drill(word),false);button(c,"放进整句练习",()->{lesson=find(drill[2]);phraseIndex=Integer.parseInt(drill[3]);review=false;practice();},false);}
@@ -352,7 +353,7 @@ public final class JourneyActivity extends Activity {
    button(c,"保存此服务",()->{String url=base.getText().toString().trim(),name=model.getText().toString().trim();CloudClient.endpoint(url,speech?"audio/transcriptions":"chat/completions");if(name.isEmpty())throw new IOException("请填写模型名称");String secret=token.getText().toString().trim();if(!secret.isEmpty())KeyVault.save(this,ns,secret);p.edit().putString("base",url).putString("model",name).apply();token.setText("");notice("已保存","服务配置已保存。选择云端模型模式后生效。");},false);
   }
   LinearLayout voice=card("朗读与回放","使用手机已安装的英语文字转语音引擎。若听不到声音，请安装英语语音并检查媒体音量。");Switch auto=new Switch(this);auto.setText("自动朗读完成的 AI 回复");auto.setMinHeight(dp(48));auto.setChecked(prefs.getBoolean("autoplay",false));auto.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("autoplay",on).apply());voice.addView(auto);button(voice,"打开系统朗读设置",()->startActivity(new Intent("com.android.settings.TTS_SETTINGS")),false);
-  LinearLayout backup=card("学习记录备份","包含本路线的课程进度、复习计划、反馈和最近对话。录音仅临时回听，离开页面即删除；草稿也会保存并随备份导出；备份不含录音和密钥。原有工作室数据仍用其原有备份入口。");
+  LinearLayout backup=card("学习记录备份","包含本路线的课程进度、上次训练位置、复习计划、反馈和最近对话。录音仅临时回听，离开页面即删除；草稿也会保存并随备份导出；备份不含录音和密钥。原有工作室数据仍用其原有备份入口。");
   button(backup,"导出学习记录",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Everyone-learning-backup.json");startActivityForResult(i,100);},false);
   button(backup,"导入学习记录",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),101),false);
   button("返回首页",this::home);
