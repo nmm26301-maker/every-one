@@ -15,3 +15,5 @@ java --add-modules jdk.compiler com.sun.tools.javac.Main -encoding UTF-8 -cp "bu
 java -cp "build/journey-tests:$json_jar" JourneyLoopTest
 python3 tests/journey-content.py
 python3 tests/test-course-audio.py
+java --add-modules jdk.compiler com.sun.tools.javac.Main -encoding UTF-8 -cp "build/journey-tests:$json_jar" -d build/journey-tests tests/JourneyStudyNotesTest.java
+java -cp "build/journey-tests:$json_jar" JourneyStudyNotesTest
