@@ -49,13 +49,13 @@ public final class JourneyActivity extends Activity {
   switch(p.screen){
    case "route":route();break;case "placement":placement();break;case "unit":unit();break;
    case "loop":loopPractice();break;case "listen":listenQuiz(phraseIndex);break;case "practice":practice();break;case "conversation":conversation();break;
-   case "review":reviewList();break;case "lab":lab();break;case "progress":progress();break;
+   case "review":reviewList();break;case "mistakes":mistakes(false);break;case "words":words("",20);break;case "lab":lab();break;case "progress":progress();break;
    case "settings":settings();break;case "drill":drill(p.word);break;default:home();
   }
  }
  @Override protected void onSaveInstanceState(Bundle out){
   rememberDraft();
-  try{out.putString("journey_page",JourneyState.Page.of(screen,lesson==null?"":id(),phraseIndex,review,drillText==null?"":drillText).encode());}
+  try{out.putString("journey_page",JourneyState.Page.of("word".equals(screen)?"words":screen,lesson==null?"":id(),phraseIndex,review,drillText==null?"":drillText).encode());}
   catch(JSONException ignored){ /* Missing transient state falls back to home. */ }
   super.onSaveInstanceState(out);
  }
@@ -99,6 +99,9 @@ public final class JourneyActivity extends Activity {
   button(quick,"英语 · 日常表达速练",()->openFastPractice("en"),false);
   LinearLayout c=card("今天的练习 · 约 20 分钟","先复习，再学新内容，最后脱稿交流。进度记录练习表现，不等于英语等级认证。");
   button(c,due>0?"先复习 · "+due+" 句待练":"开始今日课程",()->{if(due>0)reviewList();else openLoop();},true);
+  button(c,"错题本 · "+state.mistakeKeys(false).size()+" 句待巩固",()->mistakes(false),false);
+  List<JourneyState.StudyWord> collected=state.words("");
+  button(c,"我的词卡 · "+collected.size()+" 张",()->words("",20),false);
   button(c,"我的学习路线",this::route,false);
   LinearLayout goal=card("这一阶段要能做到",level.optString("canDo"));button(goal,"选择起点 / 自测任务",this::placement,false);
   button("场景交流 · AI 对话",()->{if(lesson==null)lesson=nextLesson();conversation();});
@@ -127,13 +130,34 @@ public final class JourneyActivity extends Activity {
  private void unit(){view("unit",lesson.optString("title"));
   LinearLayout flow=card("五步听说训练", "精听、跟读、盲听、复述，完成后自动安排复习。每句保留已完成的步骤。");
   for(int i=0;i<3;i++){final int n=i;int step=state.loopStage(id(),n);button(flow,"第 "+(n+1)+" 句 · "+new String[]{"精听","跟读","盲听","复述","已完成，可回顾"}[step],()->{phraseIndex=n;loopPractice();},i==0);}line(levels.optJSONObject(lesson.optInt("level")).optString("name"));card("先理解这个表达",lesson.optString("note"));card("今天的发音重点",lesson.optString("focus"));
-  for(int i=0;i<3;i++){final int n=i;JSONObject s=sentence(i);JSONObject c=state.card(id()+"_"+i);LinearLayout box=card((i+1)+"  "+s.optString("en"),s.optString("zh")+(c==null?"":"\n已开口 "+c.optInt("attempts")+" 次 · "+(c.optBoolean("assessed")?"最近有音频评测":"最近为识别/回听练习")));button(box,"听懂这句话",()->listenQuiz(n),false);button(box,"跟读、纠音和脱稿",()->{phraseIndex=n;review=false;practice();},true);}
+  for(int i=0;i<3;i++){final int n=i;JSONObject s=sentence(i);JSONObject c=state.card(id()+"_"+i);LinearLayout box=card((i+1)+"  "+s.optString("en"),s.optString("zh")+(c==null?"":"\n已开口 "+c.optInt("attempts")+" 次 · "+(c.optBoolean("assessed")?"最近有音频评测":"最近为识别/回听练习")));button(box,"听懂这句话",()->listenQuiz(n),false);button(box,"跟读、纠音和脱稿",()->{phraseIndex=n;review=false;practice();},true);button(box,"存为词卡",()->editWord(null,JourneyCore.sampleKey(id(),n),false),false);}
   LinearLayout task=card("把句子变成自己的话",lesson.optString("task"));button(task,"进入场景对话",this::conversation,true);button("返回学习路线",this::route);
  }
  private void listenQuiz(int n){
   view("listen","先听，再选意思");phraseIndex=n;String en=sentence(n).optString("en");line("第 "+(n+1)+" 句 · 请先完整听示范，再选择意思。");status=text("内置音频，无需系统语音或网络。",16,MUTED);page.addView(status);final boolean[] heard={false};
   button("播放英语",()->playSample(en,1f,()->{heard[0]=true;status.setText("已听完，请选择意思。");}));button("慢速听",()->playSample(en,.78f,()->{heard[0]=true;status.setText("已听完，请选择意思。");}));List<Integer> options=new ArrayList<>(Arrays.asList(0,1,2));Collections.shuffle(options);
-  for(int x:options)button(sentence(x).optString("zh"),()->{if(!heard[0]){status.setText("请先完整播放示范，再作答。");return;}if(x==n){state.mark(id(),"heard",1<<n);status.setText("意思选对了。\n"+en+"\n接着进入跟读。");}else status.setText("再听一次，注意关键词。");});
+  final boolean[] answered={false};
+  final List<Button> choices=new ArrayList<>();
+  Button saveAnswer=button("存为词卡",()->editWord(null,JourneyCore.sampleKey(id(),n),false));
+  saveAnswer.setEnabled(false);
+  for(int x:options){
+   Button choice=button(sentence(x).optString("zh"),()->{
+    if(answered[0])return;
+    if(!heard[0]){status.setText("请先完整播放示范，再作答。");return;}
+    if(x==n){
+     state.mark(id(),"heard",1<<n);answered[0]=true;
+     for(Button option:choices)option.setEnabled(false);
+     saveAnswer.setEnabled(true);
+     status.setText("意思选对了。\n"+en+"\n接着进入跟读。");
+    }else{
+     state.missedListening(id(),n,false,System.currentTimeMillis());
+     choices.get(options.indexOf(x)).setEnabled(false);
+     status.setText("已记入错题本。再听一次，注意关键词。");
+    }
+   });
+   choices.add(choice);
+  }
+  page.removeView(saveAnswer);page.addView(saveAnswer);
   button("进入跟读",()->{phraseIndex=n;review=false;practice();});button("返回本单元",this::unit);
  }
  /** Native guided loop, inspired by Echo-Loop's documented stages; no upstream code or SDK. */
@@ -149,6 +173,7 @@ public final class JourneyActivity extends Activity {
    card("这一句已完成",en+"\n"+zh);JSONObject c=state.card(id()+"_"+phraseIndex);
    card("按时再回忆",c==null?"可在间隔复习页查看计划。":"下次复习："+android.text.format.DateFormat.format("MM-dd HH:mm",c.optLong("due"))+"\n依据自评安排，不代表发音或理解通过自动测评。");
    button(page,"继续五步训练",this::openLoop,true);
+   button("存为词卡",()->editWord(null,JourneyCore.sampleKey(id(),phraseIndex),false));
    button("查看到期复习",this::reviewList);button("返回本单元",this::unit);return;
   }
   if(step==3){line("用英文表达下面的意思，可以换细节；尽量不用背原句。");line(zh);line(lesson.optString("task"));}
@@ -158,6 +183,10 @@ public final class JourneyActivity extends Activity {
    button(page,step==2?"播放 · 隐藏文本盲听":"播放完整示范",()->{if(step==2){transcript.setText("文本已隐藏，请专注听声音。");loopRevealed=false;loopPlayed=false;updateLoopNext();}playSample(en,1f,()->{loopPlayed=true;status.setText(step==2?"已听完，先想出意思，再查看文本核对。":"已听完，可查看文本或录音练习。");updateLoopNext();});},true);
    button("慢速听 · 0.78 倍",()->{if(step==2){transcript.setText("文本已隐藏，请专注听声音。");loopRevealed=false;loopPlayed=false;updateLoopNext();}playSample(en,.78f,()->{loopPlayed=true;status.setText("慢速示范播放完成。");updateLoopNext();});});
   }
+  if(step==0||step==1)button("存为词卡",()->{
+   if(step==0&&!loopRevealed)throw new IOException("请先听完并查看原句");
+   editWord(null,JourneyCore.sampleKey(id(),phraseIndex),false);
+  });
   if(step!=1)button(step==3?"需要提示 · 查看 / 隐藏原句":"查看 / 隐藏文本",()->{
    if((step==0||step==2)&&!loopPlayed)throw new IOException("请先完整听一次示范，再查看文本");
    boolean hidden=!transcript.getText().toString().equals(en+"\n"+zh);transcript.setText(hidden?en+"\n"+zh:"文本已隐藏，请尝试回忆。");if(hidden)loopRevealed=true;updateLoopNext();
@@ -174,8 +203,12 @@ public final class JourneyActivity extends Activity {
    if(!loopReady(step))throw new IOException("请先完成本步骤的播放、核对或录音回听");
    if(step==3)state.loopRecall(id(),phraseIndex,true,System.currentTimeMillis());else state.loopAdvance(id(),phraseIndex,step);loopPractice();
   },true);updateLoopNext();
-  if(step==3)button("还说不出 · 10 分钟后重练",()->{if(!loopReady(step))throw new IOException("请先录一次并回听，再进行自评");state.loopRecall(id(),phraseIndex,false,System.currentTimeMillis());loopPractice();Toast.makeText(this,"已安排 10 分钟后复习；可以重新精听这句。",Toast.LENGTH_LONG).show();});
-  if(step==2)button("还没听懂 · 返回精听",()->{state.loopRestart(id(),phraseIndex);loopPractice();});
+  if(step==3)button("还说不出 · 10 分钟后重练",()->{if(!loopReady(step))throw new IOException("请先录一次并回听，再进行自评");state.loopRecall(id(),phraseIndex,false,System.currentTimeMillis());loopPractice();Toast.makeText(this,"已记入错题本，10 分钟后可复习。",Toast.LENGTH_LONG).show();});
+  if(step==2)button("还没听懂 · 返回精听",()->{
+   if(!loopPlayed)throw new IOException("请先完整听一遍，再判断是否听懂");
+   state.missedListening(id(),phraseIndex,true,System.currentTimeMillis());loopPractice();
+   Toast.makeText(this,"已记入错题本",Toast.LENGTH_SHORT).show();
+  });
   button("停止播放 / 取消录音",()->{stopTasks();status.setText("已停止。当前步骤保留，可再次开始。");});
   line("文本核对、听懂与能表达由你自评；录音有声音不等于发音正确。自动纠音可从本单元的纠音练习另行启用。");
   button("返回本单元",this::unit);
@@ -196,15 +229,117 @@ public final class JourneyActivity extends Activity {
   JSONObject previous=state.card(id()+"_"+phraseIndex);if(previous!=null)card("上次反馈",previous.optString("feedback"));
   button("脱稿能说出 · 安排复习",()->rate(true));button("还说不出 · 10 分钟后重练",()->rate(false));
   line("请先隐藏英文，用自己的声音回忆，再选择。‘能说出’是自评记忆表现，不会被记作音素正确。");
+  if(!review)button("存为词卡",()->editWord(null,JourneyCore.sampleKey(id(),phraseIndex),false));
   button("纠音方式与服务设置",this::settings);button("返回本单元",this::unit);
  }
  private void rate(boolean good)throws Exception{
   String key=id()+"_"+phraseIndex;state.recall(key,good,System.currentTimeMillis());
   int stage=state.card(key).optInt("stage");String delay=stage==0?"10 分钟":JourneyCore.INTERVALS[stage]+" 天";
-  if(review){reviewList();Toast.makeText(this,"已安排 "+delay+" 后复习",Toast.LENGTH_LONG).show();}
+  if(review){reviewList();Toast.makeText(this,(good?"":"已记入错题本。")+"已安排 "+delay+" 后复习",Toast.LENGTH_LONG).show();}
   else notice("复习已安排",delay+" 后再试。"+(state.complete(id())?"本单元的听辨、开口和自评回忆已完成，接着做脱稿对话。":"继续完成本单元其余句子和听辨。"));
  }
  private void reviewList(){view("review","间隔复习");List<String> due=state.due(System.currentTimeMillis());line("按自评回忆安排：10 分钟 → 1 / 3 / 7 / 14 / 30 天。提前重复不会跳级；想不起来会回到短间隔。");if(due.isEmpty()){card("暂时没有到期句子","今天可以学一课，再用它完成三轮场景交流。");button("继续五步训练",this::openLoop);}for(String key:due){String unitId=key.substring(0,3);int n=Integer.parseInt(key.substring(4));JSONObject u=find(unitId);LinearLayout c=card(u.optString("title"),u.optJSONArray("sentences").optJSONObject(n).optString("zh"));button(c,"先脱稿回忆",()->{lesson=u;phraseIndex=n;review=true;practice();},true);}}
+ private JSONObject sourceSentence(String key){
+  JSONObject sourceLesson=find(key.substring(0,3));
+  return sourceLesson.optJSONArray("sentences").optJSONObject(key.charAt(4)-'0');
+ }
+ private void mistakes(boolean mastered){
+  view("mistakes",mastered?"已掌握的错题":"错题本");
+  button(mastered?"返回待巩固":"查看已掌握",()->mistakes(!mastered));
+  List<String> keys=state.mistakeKeys(mastered);
+  if(keys.isEmpty())line(mastered?"暂无已掌握的错题。":"听辨答错、盲听没听懂或脱稿说不出时，原句会自动收录。");
+  for(String key:keys){
+   JSONObject row=state.mistake(key),source=sourceSentence(key);
+   LinearLayout box=card(source.optString("zh"),"听辨 "+row.optInt("listen")+" 次 · 复述 "+row.optInt("speak")+" 次");
+   button(box,"重做听辨",()->{lesson=find(key.substring(0,3));listenQuiz(key.charAt(4)-'0');},true);
+   if(row.optInt("speak")>0)button(box,"重新练说",()->{
+    lesson=find(key.substring(0,3));phraseIndex=key.charAt(4)-'0';review=true;practice();
+   },false);
+   button(box,"查看原句并听示范",()->{
+    new AlertDialog.Builder(this).setTitle("原句").setMessage(source.optString("en")+"\n"+source.optString("zh"))
+        .setPositiveButton("听示范",(d,w)->safely(()->playSample(source.optString("en"),1f,null)))
+        .setNegativeButton("关闭",null).show();
+   },false);
+   button(box,"存为词卡",()->editWord(null,key,false),false);
+   button(box,mastered?"移回待巩固":"已掌握",()->{
+    state.markMistakeMastered(key,!mastered);mistakes(mastered);
+   },false);
+  }
+ }
+ private void words(String filter,int limit){
+  view("words","我的词卡");
+  long now=System.currentTimeMillis();
+  List<JourneyState.StudyWord> all=state.words("");
+  int due=0;for(JourneyState.StudyWord word:all)if(word.due<=now)due++;
+  line(all.size()+" 张词卡 · "+due+" 张待复习");
+  button("新增词卡",()->editWord(null,"",true));
+  if(due>0)button(page,"开始词卡复习",this::nextWord,true);
+  EditText search=field(page,"按英文或释义查找",filter,false);
+  button("搜索词卡",()->words(search.getText().toString(),20));
+  if(!filter.isEmpty())button("清除筛选",()->words("",20));
+  List<JourneyState.StudyWord> results=filter.isEmpty()?all:state.words(filter);
+  if(results.isEmpty())line(filter.isEmpty()?"可以手动添加，也可以在课程和错题本保存原句中的表达。":"没有匹配的词卡。");
+  for(int i=0;i<Math.min(limit,results.size());i++){
+   JourneyState.StudyWord word=results.get(i);
+   LinearLayout box=card(word.term,word.due<=now?"待复习":"下次复习："+android.text.format.DateFormat.format("MM-dd HH:mm",word.due));
+   button(box,"翻开词卡",()->showWord(word, false),false);
+   button(box,"编辑词卡",()->editWord(word,word.source,true),false);
+  }
+  if(results.size()>limit)button("显示更多词卡",()->words(filter,limit+20));
+ }
+ private void nextWord(){
+  List<JourneyState.StudyWord> sorted=state.words("");
+  if(sorted.isEmpty()||sorted.get(0).due>System.currentTimeMillis()){
+   words("",20);
+   Toast.makeText(this,"到期词卡已练完",Toast.LENGTH_SHORT).show();
+  }else showWord(sorted.get(0),true);
+ }
+ private void showWord(JourneyState.StudyWord word,boolean queue){
+  view("word","词卡复习");
+  card(word.term,"先回忆意思，再查看释义。");
+  LinearLayout answer=card("释义",word.meaning);
+  if(!word.source.isEmpty()){
+   JSONObject source=sourceSentence(word.source);
+   answer.addView(text(source.optString("en")+"\n"+source.optString("zh"),16,MUTED));
+   button(answer,"听课程原句",()->playSample(source.optString("en"),1f,null),false);
+  }else{
+   button(answer,"朗读英文",()->speak(word.term,1f),false);
+  }
+  answer.setVisibility(View.GONE);
+  LinearLayout ratings=card("这张记住了吗？","");
+  ratings.setVisibility(View.GONE);
+  button(ratings,"记住了",()->finishWord(word,true,queue),true);
+  button(ratings,"还没记住",()->finishWord(word,false,queue),false);
+  button(page,"显示释义",()->{answer.setVisibility(View.VISIBLE);ratings.setVisibility(View.VISIBLE);},true);
+  button("返回词卡",()->words("",20));
+ }
+ private void finishWord(JourneyState.StudyWord word,boolean good,boolean queue)throws Exception{
+  state.reviewWord(word.key,good,System.currentTimeMillis());
+  if(queue)nextWord();else words("",20);
+  if(!good)Toast.makeText(this,"10 分钟后再练这张",Toast.LENGTH_SHORT).show();
+ }
+ private void editWord(JourneyState.StudyWord editing,String source,boolean fromWords){
+  JSONObject sample=source.isEmpty()?null:sourceSentence(source);
+  LinearLayout fields=new LinearLayout(this);fields.setOrientation(1);fields.setPadding(dp(20),dp(12),dp(20),dp(12));
+  EditText term=field(fields,"英文词、短语或整句",editing!=null?editing.term:sample==null?"":sample.optString("en"),false);
+  EditText meaning=field(fields,"中文释义或记忆提示",editing!=null?editing.meaning:sample==null?"":sample.optString("zh"),false);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle(editing==null?"保存词卡":"编辑词卡").setView(fields)
+      .setPositiveButton("保存",null).setNegativeButton("取消",null)
+      .setNeutralButton(editing==null?null:"删除",editing==null?null:(d,w)->confirmRemoveWord(editing)).create();
+  dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   try{
+    state.saveWord(editing==null?null:editing.key,term.getText().toString(),meaning.getText().toString(),source,System.currentTimeMillis());
+    dialog.dismiss();if(fromWords)words("",20);
+    Toast.makeText(this,"词卡已保存",Toast.LENGTH_SHORT).show();
+   }catch(Exception e){meaning.setError(safeError(e));}
+  }));
+  dialog.show();
+ }
+ private void confirmRemoveWord(JourneyState.StudyWord word){
+  new AlertDialog.Builder(this).setTitle("删除这张词卡？").setMessage(word.term)
+      .setPositiveButton("删除",(d,w)->safely(()->{state.removeWord(word.key);words("",20);}))
+      .setNegativeButton("取消",null).show();
+ }
  private JSONObject find(String id){for(int i=0;i<lessons.length();i++)if(lessons.optJSONObject(i).optString("id").equals(id))return lessons.optJSONObject(i);throw new IllegalArgumentException("未找到课程");}
  private void lab(){view("lab","纠音训练室");line("目标是让人听懂，并能自然表达。先解决影响理解的音，再练重音、弱读和意群。下面的口形提示是通用指导；你的问题以录音评测与真实交流反馈为准。");
   for(String[] drill:new String[][]{{"θ","think / sink","u06","0"},{"ð","then / den","u04","2"},{"r","right / light","u13","2"},{"v","very / berry","u17","0"},{"ɪ","ship / sheep","u16","0"},{"æ","bad / bed","u14","1"},{"ŋ","sing / sin","u16","0"},{"ʃ","she / see","u09","0"},{"p","cap / cab","u09","0"},{"ə","about / a cup of tea","u09","0"}}){LinearLayout c=card("/"+drill[0]+"/  ·  "+drill[1],JourneyCore.phoneTip(drill[0]));button(c,"听单词对比",()->speak(drill[1].replace("/",", "),.85f),false);for(String word:drill[1].split(" / "))button(c,"纠音练习："+word,()->drill(word),false);button(c,"放进整句练习",()->{lesson=find(drill[2]);phraseIndex=Integer.parseInt(drill[3]);review=false;practice();},false);}
@@ -353,15 +488,15 @@ public final class JourneyActivity extends Activity {
    button(c,"保存此服务",()->{String url=base.getText().toString().trim(),name=model.getText().toString().trim();CloudClient.endpoint(url,speech?"audio/transcriptions":"chat/completions");if(name.isEmpty())throw new IOException("请填写模型名称");String secret=token.getText().toString().trim();if(!secret.isEmpty())KeyVault.save(this,ns,secret);p.edit().putString("base",url).putString("model",name).apply();token.setText("");notice("已保存","服务配置已保存。选择云端模型模式后生效。");},false);
   }
   LinearLayout voice=card("朗读与回放","使用手机已安装的英语文字转语音引擎。若听不到声音，请安装英语语音并检查媒体音量。");Switch auto=new Switch(this);auto.setText("自动朗读完成的 AI 回复");auto.setMinHeight(dp(48));auto.setChecked(prefs.getBoolean("autoplay",false));auto.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("autoplay",on).apply());voice.addView(auto);button(voice,"打开系统朗读设置",()->startActivity(new Intent("com.android.settings.TTS_SETTINGS")),false);
-  LinearLayout backup=card("学习记录备份","包含本路线的课程进度、上次训练位置、复习计划、反馈和最近对话。录音仅临时回听，离开页面即删除；草稿也会保存并随备份导出；备份不含录音和密钥。原有工作室数据仍用其原有备份入口。");
+  LinearLayout backup=card("学习记录备份","包含本路线的课程进度、上次训练位置、错题和词卡、复习计划及最近对话。录音仅临时回听，离开页面即删除；草稿也会保存并随备份导出；备份不含录音和密钥。原有工作室数据仍用其原有备份入口。");
   button(backup,"导出学习记录",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"Everyone-learning-backup.json");startActivityForResult(i,100);},false);
   button(backup,"导入学习记录",()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE),101),false);
   button("返回首页",this::home);
  }
- @Override protected void onActivityResult(int request,int result,Intent intent){super.onActivityResult(request,result,intent);if(result!=RESULT_OK||intent==null||intent.getData()==null)return;Uri uri=intent.getData();safely(()->{if(request==102){phoneDownload(uri);}else if(request==100){rememberDraft();if(!unsavedDrafts.isEmpty())throw new IOException("有草稿尚未保存，请检查剩余空间后再导出。");try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("无法写入所选文件");out.write(state.export().getBytes("UTF-8"));}notice("已导出","请妥善保管学习记录，其中包含对话文字和未发送的草稿。");}else if(request==101){String imported=read(getContentResolver().openInputStream(uri),10000000);JourneyState.validate(new JSONObject(imported));new AlertDialog.Builder(this).setTitle("恢复这份学习记录？").setMessage("将替换本学习路线的当前进度、对话与草稿。原有工作室数据和服务密钥不受影响，请先确认已导出需要保留的记录。").setPositiveButton("恢复",(d,w)->safely(()->{state.restore(imported);unsavedDrafts.clear();home();Toast.makeText(this,"学习记录已恢复",Toast.LENGTH_LONG).show();})).setNegativeButton("取消",null).show();}});}
+ @Override protected void onActivityResult(int request,int result,Intent intent){super.onActivityResult(request,result,intent);if(result!=RESULT_OK||intent==null||intent.getData()==null)return;Uri uri=intent.getData();safely(()->{if(request==102){phoneDownload(uri);}else if(request==100){rememberDraft();if(!unsavedDrafts.isEmpty())throw new IOException("有草稿尚未保存，请检查剩余空间后再导出。");try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("无法写入所选文件");out.write(state.export().getBytes("UTF-8"));}notice("已导出","请妥善保管学习记录，其中包含对话文字和未发送的草稿。");}else if(request==101){String imported=read(getContentResolver().openInputStream(uri),10000000);JourneyState.validate(new JSONObject(imported));new AlertDialog.Builder(this).setTitle("恢复这份学习记录？").setMessage("将替换本学习路线的当前进度、错题、词卡、对话与草稿。原有工作室数据和服务密钥不受影响，请先确认已导出需要保留的记录。").setPositiveButton("恢复",(d,w)->safely(()->{state.restore(imported);unsavedDrafts.clear();home();Toast.makeText(this,"学习记录已恢复",Toast.LENGTH_LONG).show();})).setNegativeButton("取消",null).show();}});}
  private static String read(InputStream input,int max)throws Exception{if(input==null)throw new IOException("无法打开文件");try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>max)throw new IOException("文件超过允许大小");out.write(b,0,n);}return out.toString("UTF-8");}}
  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==91&&status!=null)status.setText(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED?"麦克风已允许，点击开始录音即可。":"未获得麦克风权限。可以继续听读、打字对话，或到系统设置允许麦克风。");}
  @Override protected void onPause(){super.onPause();rememberDraft();boolean wasBusy=busy;stopTasks();deleteTake();if(wasBusy&&status!=null)status.setText("已暂停录音或处理，请重新开始。");}
  @Override protected void onDestroy(){destroyed=true;stopTasks();main.removeCallbacksAndMessages(null);deleteTake();if(tts!=null)tts.shutdown();super.onDestroy();}
- @Override public void onBackPressed(){if("home".equals(screen)){super.onBackPressed();return;}if(Arrays.asList("practice","listen","loop","conversation").contains(screen)&&lesson!=null)unit();else home();}
+ @Override public void onBackPressed(){if("home".equals(screen)){super.onBackPressed();return;}if("word".equals(screen)){words("",20);return;}if(Arrays.asList("practice","listen","loop","conversation").contains(screen)&&lesson!=null)unit();else home();}
 }
