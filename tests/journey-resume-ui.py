@@ -13,10 +13,11 @@ def nodes():
     adb("shell", "uiautomator dump /sdcard/journey-resume.xml >/dev/null")
     return list(ET.fromstring(adb("exec-out", "cat", "/sdcard/journey-resume.xml")).iter("node"))
 
-def tap(prefix):
+def tap(prefix, exact=False):
     for _ in range(12):
         for node in nodes():
-            if node.get("text", "").startswith(prefix):
+            label = node.get("text", "")
+            if (label == prefix if exact else label.startswith(prefix)):
                 left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
                 if bottom - top >= 20:
                     adb("shell", f"input tap {(left+right)//2} {(top+bottom)//2}")
@@ -61,7 +62,7 @@ tap("错题本 · 1 句")
 expect("你好，我是梅。", "听辨 1 次")
 tap("存为词卡")
 expect("保存词卡", "Hi, I'm Mei.", "你好，我是梅。")
-tap("保存")
+tap("保存", exact=True)
 tap("首页")
 tap("我的词卡 · 1 张")
 tap("开始词卡复习")
