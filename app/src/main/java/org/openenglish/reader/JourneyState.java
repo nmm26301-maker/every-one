@@ -48,6 +48,11 @@ public final class JourneyState {
    JSONObject drafts=d.optJSONObject("drafts");if(drafts==null||drafts.length()>48)throw new JSONException("草稿记录不正确");
    Iterator<String> it=drafts.keys();while(it.hasNext()){String id=it.next();Object value=drafts.get(id);checkDraft(id,value instanceof String?(String)value:null);}
   }
+  if(d.has("loopResume")){
+   JSONObject resume=d.optJSONObject("loopResume");
+   if(resume==null||!(resume.opt("unit") instanceof String))throw new JSONException("训练位置不正确");
+   scene(resume.getString("unit"));integer(resume,"phrase",0,2,true);
+  }
   Iterator<String> units=d.getJSONObject("units").keys();while(units.hasNext()){String k=units.next();scene(k);JSONObject u=d.getJSONObject("units").getJSONObject(k);integer(u,"heard",0,7,false);integer(u,"spoken",0,7,false);for(int n=0;n<3;n++)integer(u,"loop"+n,0,4,false);}
   Iterator<String> keys=d.getJSONObject("cards").keys();while(keys.hasNext()){
    String k=keys.next();if(!k.matches("u(0[1-9]|[1-3][0-9]|4[0-8])_[0-2]"))throw new JSONException("未知复习句");JSONObject c=d.getJSONObject("cards").getJSONObject(k);
@@ -68,7 +73,11 @@ public final class JourneyState {
   saved=next;
  }
  public int level(){return data.optInt("level");}
- public void level(int level)throws Exception{data.put("level",Math.max(0,Math.min(5,level)));save();}
+ public void level(int level)throws Exception{
+  int next=Math.max(0,Math.min(5,level));
+  if(next!=level())data.remove("loopResume");
+  data.put("level",next);save();
+ }
  public JSONObject unit(String id){JSONObject v=data.optJSONObject("units").optJSONObject(id);return v==null?new JSONObject():v;}
  public void mark(String id,String field,int bit)throws Exception{scene(id);if(!Arrays.asList("heard","spoken").contains(field)||bit<1||bit>7)throw new JSONException("无效进度标记");JSONObject u=unit(id);u.put(field,u.optInt(field)|bit);data.getJSONObject("units").put(id,u);save();}
  public void practice(String id,int sentence,String feedback,boolean assessed)throws Exception{
@@ -81,6 +90,33 @@ public final class JourneyState {
  public JSONObject card(String key){return data.optJSONObject("cards").optJSONObject(key);}
  /** Resume only completed steps. Audio and transient playback/recording flags are never exported. */
  public int loopStage(String id,int n){JourneyCore.sampleKey(id,n);return unit(id).optInt("loop"+n);}
+ /** The explicit stop point wins over earlier unfinished lessons, including after backup restore. */
+ public Page nextLoop(){
+  JSONObject resume=data.optJSONObject("loopResume");
+  if(resume!=null){
+   String unit=resume.optString("unit");int phrase=resume.optInt("phrase");
+   if(loopStage(unit,phrase)<4)return Page.of("loop",unit,phrase,false,"");
+  }
+  Page first=null;
+  for(int i=level()*8+1;i<=level()*8+8;i++){
+   String unit=String.format(Locale.US,"u%02d",i);
+   for(int phrase=0;phrase<3;phrase++){
+    int step=loopStage(unit,phrase);
+    if(step==4)continue;
+    Page candidate=Page.of("loop",unit,phrase,false,"");
+    if(step>0)return candidate;
+    if(first==null)first=candidate;
+   }
+  }
+  return first==null?Page.home():first;
+ }
+ public void rememberLoop(String unit,int phrase)throws Exception{
+  JourneyCore.sampleKey(unit,phrase);
+  if(loopStage(unit,phrase)==4)return;
+  JSONObject resume=data.optJSONObject("loopResume");
+  if(resume!=null&&resume.optString("unit").equals(unit)&&resume.optInt("phrase")==phrase)return;
+  data.put("loopResume",new JSONObject().put("unit",unit).put("phrase",phrase));save();
+ }
  public void loopRestart(String id,int n)throws Exception{JourneyCore.sampleKey(id,n);JSONObject u=unit(id);u.put("loop"+n,0);data.getJSONObject("units").put(id,u);save();}
  public void loopAdvance(String id,int n,int expected)throws Exception{
   JourneyCore.sampleKey(id,n);if(expected<0||expected>2||loopStage(id,n)!=expected)throw new JSONException("训练步骤已经变化，请重新打开");
@@ -103,7 +139,19 @@ public final class JourneyState {
   long due=remembered&&c.optLong("due")>now?c.optLong("due"):JourneyCore.nextDue(now,stage);
   c.put("stage",stage).put("due",due).put("recall",remembered).put("rated",now);save();
  }
- public List<String> due(long now){List<String> out=new ArrayList<>();JSONObject cards=data.optJSONObject("cards");Iterator<String> it=cards.keys();while(it.hasNext()){String k=it.next();if(cards.optJSONObject(k).optLong("due")<=now)out.add(k);}Collections.sort(out,(a,b)->Long.compare(card(a).optLong("due"),card(b).optLong("due")));return out;}
+ public List<String> due(long now){
+  List<String> out=new ArrayList<>();JSONObject cards=data.optJSONObject("cards");
+  Iterator<String> it=cards.keys();while(it.hasNext()){
+   String key=it.next();JSONObject card=cards.optJSONObject(key);
+   String unit=key.substring(0,3);int phrase=key.charAt(4)-'0';
+   JSONObject progress=unit(unit);String stepKey="loop"+phrase;
+   boolean inGuidedTraining=progress.has(stepKey)&&progress.optInt(stepKey)<4;
+   if(inGuidedTraining&&!card.has("rated"))continue;
+   if(card.optLong("due")<=now)out.add(key);
+  }
+  Collections.sort(out,(a,b)->Long.compare(card(a).optLong("due"),card(b).optLong("due")));
+  return out;
+ }
  public int completed(){int count=0;for(int i=1;i<=48;i++)if(complete(String.format(Locale.US,"u%02d",i)))count++;return count;}
  public boolean complete(String id){JSONObject u=unit(id);if(u.optInt("heard")!=7||u.optInt("spoken")!=7)return false;for(int i=0;i<3;i++){JSONObject c=card(id+"_"+i);if(c==null||!c.optBoolean("recall"))return false;}return true;}
  public JSONArray chat(String id){JSONArray a=data.optJSONObject("chats").optJSONArray(id);return a==null?new JSONArray():a;}
